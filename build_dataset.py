@@ -9,13 +9,11 @@ DATA = '/Users/tagirminnakhmetov/Desktop/code/hakaton/'
 # 1. BASE: students_of_interest
 # ============================================================
 students = pd.read_csv(f'{DATA}students_of_interest.csv').rename(columns={'id': 'user_id'})
-students['current_sign_in_at'] = pd.to_datetime(students['current_sign_in_at'])
-students['last_sign_in_at'] = pd.to_datetime(students['last_sign_in_at'])
+# current_sign_in_at, last_sign_in_at — ненужные поля (подтверждено документацией)
 
 user_ids = students['user_id'].tolist()
 
-df = students[['user_id', 'grade_id', 'timezone', 'Регион', 'Муниципалитет', 'Школа',
-               'current_sign_in_at', 'last_sign_in_at']].copy()
+df = students[['user_id', 'grade_id', 'timezone', 'Регион', 'Муниципалитет', 'Школа']].copy()
 
 # ============================================================
 # 2. COURSES_STATS — основная статистика по курсу
@@ -56,22 +54,24 @@ ul_students = ul[ul['user_id'].isin(user_ids)].copy()
 
 ul_agg = ul_students.groupby('user_id').agg(
     total_lessons=('lesson_id', 'count'),
-    lessons_passed=('passed', 'sum'),
-    lessons_video_visited=('video_visited', 'sum'),
-    lessons_translation_visited=('translation_visited', 'sum'),
+    # passed — ненужное поле (подтверждено документацией), не используем
+    lessons_video_visited=('video_visited', 'sum'),       # открыл ЗАПИСЬ вебинара
+    lessons_translation_visited=('translation_visited', 'sum'),  # открыл ОНЛАЙН-трансляцию
     lessons_solved=('solved', 'sum'),
     total_solved_tasks_in_lessons=('solved_tasks_count', 'sum'),
 ).reset_index()
-ul_agg['lesson_pass_rate'] = ul_agg['lessons_passed'] / ul_agg['total_lessons'].replace(0, np.nan)
 ul_agg['lesson_video_rate'] = ul_agg['lessons_video_visited'] / ul_agg['total_lessons'].replace(0, np.nan)
+ul_agg['lesson_translation_rate'] = ul_agg['lessons_translation_visited'] / ul_agg['total_lessons'].replace(0, np.nan)
 
 df = df.merge(ul_agg, on='user_id', how='left')
 
 # ============================================================
 # 5. USER_ACTIVITY_HISTORIES — пропускаем
 # ============================================================
-# Join через row-index ненадёжен (данные 2020 года попадают в выборку).
-# Информация о видео/переводах уже есть в user_lessons (video_visited, translation_visited).
+# В user_lessons.csv отсутствует оригинальный ID записи из БД (есть только Unnamed:0 = номер строки).
+# User Lesson ID в activity_histories — это настоящий ID из БД (216044, 221447...), который не матчится.
+# Также отсутствует таблица wk_users_courses_actions (описана в документации, но не выгружена).
+# Нужно запросить у организаторов: оригинальный ID в user_lessons ИЛИ файл wk_users_courses_actions.
 
 # ============================================================
 # 6. USER_ANSWERS — ответы на задачи
@@ -88,7 +88,8 @@ ans_agg = answers.groupby('user_id').agg(
     avg_attempts=('attempts', 'mean'),
     avg_points=('points', 'mean'),
     total_points_answers=('points', 'sum'),
-    avg_performance=('performance', 'mean'),
+    # performance — ненужное поле (подтверждено документацией), не используем
+    # type — ненужное поле (подтверждено документацией), не используем
 ).reset_index()
 ans_agg['solve_rate'] = ans_agg['answers_solved'] / ans_agg['total_answers'].replace(0, np.nan)
 
@@ -173,12 +174,17 @@ media_agg = media_students.groupby('viewer_id').agg(
     total_segments_watched=('viewed_segments_count', 'sum'),
 ).reset_index().rename(columns={'viewer_id': 'user_id'})
 
-# Сессии по типу
+# Сессии по типу контента: Lesson = предзаписанное видео, Group = онлайн-вебинар
 media_type = media_students.groupby(['viewer_id', 'resource_type']).size().unstack(fill_value=0).reset_index()
 media_type.columns = ['user_id'] + [f'media_{c}' for c in media_type.columns[1:]]
 
+# Сессии по виду медиа: kinescope / ulms_vod / ulms_live
+media_kind = media_students.groupby(['viewer_id', 'kind']).size().unstack(fill_value=0).reset_index()
+media_kind.columns = ['user_id'] + [f'media_kind_{c}' for c in media_kind.columns[1:]]
+
 df = df.merge(media_agg, on='user_id', how='left')
 df = df.merge(media_type, on='user_id', how='left')
+df = df.merge(media_kind, on='user_id', how='left')
 
 # ============================================================
 # 11. USER_SCHOOLCLASS_HISTORIES — смена классов
@@ -192,12 +198,9 @@ sch_agg = sch_students.groupby('user_id').agg(
 df = df.merge(sch_agg, on='user_id', how='left')
 
 # ============================================================
-# TEMPORAL FEATURES from sign-in dates and answers
+# TEMPORAL FEATURES
 # ============================================================
-# Время с последнего входа (дней до сегодня)
-now = pd.Timestamp.now(tz='Europe/Moscow')
-df['days_since_last_login'] = (now - df['last_sign_in_at']).dt.days
-df['days_since_current_login'] = (now - df['current_sign_in_at']).dt.days
+# current_sign_in_at, last_sign_in_at — ненужные поля, не используем для temporal features
 
 # Первый и последний ответ
 answers_time = answers.copy()
